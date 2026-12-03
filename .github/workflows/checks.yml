@@ -1,3 +1,11 @@
+# Pinned to ubuntu-24.04, not ubuntu-latest.
+#
+# This repository builds OpenWrt packages and runs ARM/ARM64 compatibility checks, so it needs
+# qemu-user-static on the runner. On Ubuntu 26.04 that package became virtual with no single
+# provider and the install step fails with "Package 'qemu-user-static' has no installation
+# candidate" — both in the explicit apt-get and inside Playwright's --with-deps.
+#
+# Pinning keeps the existing install commands correct. Switch back once 26.04 settles.
 name: Checks
 on:
   push:
@@ -10,7 +18,7 @@ permissions:
 jobs:
   build:
     name: Build, backend and three-language browser checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,7 +48,7 @@ jobs:
   compatibility:
     name: OpenWrt ${{ matrix.target }}
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
