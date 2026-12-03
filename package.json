@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.4.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "description": "Development-only browser checks; not installed on the router",
   "scripts": {
