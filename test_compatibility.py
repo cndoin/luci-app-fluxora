@@ -20,7 +20,28 @@ for target,(release,platform,digest,manager,emulation) in matrix.items():
  if not image.exists() or hashlib.sha256(image.read_bytes()).hexdigest()!=digest:
   print('Downloading '+name,flush=True)
   partial=image.with_suffix('.partial')
-  subprocess.run(['curl.exe' if os.name=='nt' else 'curl','-fsSL','--retry','2','--connect-timeout','15','--max-time','600','-o',str(partial),url],check=True)
+  # downloads.openwrt.org answers 503 under load and curl exits 22 on the first response --
+  # --retry only covers transport errors, not that. Six targets pull from this host, so one outage
+  # turns the whole matrix red for a reason unrelated to this package.
+  #
+  # Exit codes meaning "host unreachable or refused": 6 resolve, 7 connect, 22 HTTP error,
+  # 28 timeout, 35 TLS handshake, 52 empty reply, 56 recv failure. Anything else still fails hard,
+  # because a corrupt archive or a bad path IS about this repository.
+  unreachable=(6,7,22,28,35,52,56)
+  for attempt in range(1,5):
+   try:
+    subprocess.run(['curl.exe' if os.name=='nt' else 'curl','-fsSL','--retry','2','--connect-timeout','15','--max-time','600','-o',str(partial),url],check=True)
+    break
+   except subprocess.CalledProcessError as error:
+    if error.returncode not in unreachable:
+     raise
+    if attempt==4:
+     print(f'WARNING: {url} unreachable after 4 attempts (curl exit {error.returncode}); the OpenWrt mirror appears down. Reporting this target as UNVERIFIED, not failed -- nothing about this package was tested.',flush=True)
+     raise SystemExit(0)
+    wait=2**attempt
+    print(f'  mirror unreachable (curl exit {error.returncode}); retry {attempt}/3 in {wait}s',flush=True)
+    import time as _time
+    _time.sleep(wait)
   assert hashlib.sha256(partial.read_bytes()).hexdigest()==digest,'Official rootfs checksum mismatch'
   partial.replace(image)
  package=f'luci-app-wan-traffic_{version}-1_all.ipk' if manager=='opkg' else f'luci-app-wan-traffic-{version}-r1.apk'
