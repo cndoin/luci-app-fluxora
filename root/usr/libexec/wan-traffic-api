@@ -12,7 +12,10 @@ merge_hours() {
  END {if(current!="" && epoch>=cutoff)print current}' "$R/current.csv" "$R/hourly.csv" > "$R/hourly.merged" && mv "$R/hourly.merged" "$R/hourly.csv"
 }
 print_live() {
- printf '{"date":"%s","time":"%s","live":' "$(date +%F)" "$(date +%T)"; cat "$R/live.json" 2>/dev/null || printf '{}'
+ # One clock reading keeps the response time/date consistent at midnight.
+ local stamp=$(date '+%F %T %s')
+ set -- $stamp
+ printf '{"date":"%s","time":"%s","now":%s,"live":' "$1" "$2" "$3"; cat "$R/live.json" 2>/dev/null || printf '{}'
 }
 print_rates() {
  printf ',"rates":['

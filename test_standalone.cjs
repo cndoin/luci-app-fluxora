@@ -6,10 +6,11 @@ const today=new Date().toISOString().slice(0,10),data={date:today,time:'12:00:00
 const config={language:'en',motion:'soft',refresh_interval:'5',reset_day:'1'};
 for(let i=29;i>0;i--){const day=new Date(Date.now()-i*86400000).toISOString().slice(0,10);data.days.unshift({date:day,rx:(1+Math.sin(i)*.4)*1073741824,tx:123456789});}
 data.days.sort((a,b)=>a.date.localeCompare(b.date));
+data.now=data.live.timestamp;
 for(let i=179;i>=0;i--)data.rates.push({timestamp:data.live.timestamp-i*5,rx:1000000*(1+Math.sin(i/8)*.7),tx:200000*(1+Math.cos(i/5)*.5)});
 let active=0,maxActive=0;
 const server=http.createServer((req,res)=>{
- if(req.url.startsWith('/cgi-bin/data?')){active++;maxActive=Math.max(maxActive,active);res.setHeader('Content-Type','application/json');const op=req.url.split('?')[1];setTimeout(()=>{res.end(JSON.stringify(op==='config'?config:op==='live'?{date:today,time:'12:00:01',live:data.live,today:data.days.find(d=>d.date===today),current_hour:[],rates:[]}:data));active--;},10);return;}
+ if(req.url.startsWith('/cgi-bin/data?')){active++;maxActive=Math.max(maxActive,active);res.setHeader('Content-Type','application/json');const op=req.url.split('?')[1];setTimeout(()=>{res.end(JSON.stringify(op==='config'?config:op==='live'?{date:today,time:'12:00:01',now:data.now,live:data.live,today:data.days.find(d=>d.date===today),current_hour:[],rates:[]}:data));active--;},10);return;}
  const name=req.url==='/'?'index.html':req.url.slice(1);let file=['dashboard.js','dashboard.css'].includes(name)?path.join(out,name):path.join(base,'root/www/wan-traffic',name);
  if(!['index.html','dashboard.js','dashboard.css','standalone.css'].includes(name)){res.writeHead(404).end();return;}
  res.setHeader('Content-Type',name.endsWith('.css')?'text/css':name.endsWith('.js')?'application/javascript':'text/html');res.end(fs.readFileSync(file));

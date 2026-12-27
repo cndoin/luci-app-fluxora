@@ -7,7 +7,7 @@ set -eu
 T=$(mktemp -d /tmp/wan-traffic-test.XXXXXX)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/sys/eth0/statistics" "$T/run" "$T/persist"
-sed -e "s|R=/tmp/wan-traffic|R=$T/run|" -e "s|P=/etc/wan-traffic|P=$T/persist|" -e "s|S=/sys/class/net/|S=$T/sys/|" "$SOURCE/root/usr/libexec/wan-traffic-api" > "$T/api"
+sed -e "s|R=/tmp/wan-traffic|R=$T/run|" -e "s|P=/etc/wan-traffic|P=$T/persist|" -e "s|S=/sys/class/net/|S=$T/sys/|" -e "s|/sys/class/net/\*|$T/sys/*|" "$SOURCE/root/usr/libexec/wan-traffic-api" > "$T/api"
 chmod +x "$T/api"
 printf '#!/bin/sh\ncase "$*" in *device) cat "$FIXTURE/device";; *allow_virtual) echo 0;; esac\n' > "$T/bin/uci"
 chmod +x "$T/bin/uci"
@@ -73,6 +73,8 @@ assert result.returncode==0,result.stderr
 rows=[json.loads(line) for line in result.stdout.splitlines()]
 live=rows.pop(1)
 assert 'days' not in live and 'hours' not in live
+assert isinstance(live['now'],int) and live['now']>=live['live']['timestamp']
+assert isinstance(rows[0]['now'],int) and rows[0]['now']>=rows[0]['live']['timestamp']
 assert live['today']==rows[0]['days'][0]
 assert live['current_hour']==rows[0]['hours']
 assert live['rates']==rows[0]['rates']

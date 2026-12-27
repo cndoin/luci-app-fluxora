@@ -20,3 +20,6 @@
 .wt-root[data-motion="off"] *,.wt-root[data-motion="off"] *::before,.wt-root[data-motion="off"] *::after{animation:none!important;transition:none!important}
 @media(prefers-reduced-motion:reduce){.wt-root *,.wt-root *::before,.wt-root *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media(max-width:750px){.wt-refresh-meta{flex-basis:100%}.wt-toolbar{align-items:flex-start}.wt-refresh-controls{width:100%;padding-top:4px}}
+
+/* Waiting/failed data is not a green live indicator. */
+.wt-live-pill:not(.wt-live-active){color:var(--wt-muted);background:var(--wt-soft);border-color:var(--wt-border)}
