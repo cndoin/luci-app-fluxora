@@ -129,19 +129,56 @@ fs.writeFileSync(path.join(base,'preview/index.html'),html);
     DATA.now=last+30;await window.refresh();
     var stale=document.querySelector('.wt-realtime svg').querySelectorAll('rect').length;
     var inactive=!document.querySelector('.wt-status').classList.contains('wt-online');
+    var inactiveDetails=Array.from(document.querySelectorAll('.wt-details strong')).slice(0,2).map(n=>n.textContent);
+    var inactiveUtil=Array.from(document.querySelectorAll('.wt-util-title strong')).map(n=>n.textContent);
+    var neutral=!document.querySelector('.wt-live-pill').classList.contains('wt-live-active');
     DATA.now=last+901;await window.refresh();
     var expired=!document.querySelector('.wt-realtime svg');
-    return {stale:stale,inactive:inactive,expired:expired,p95Waiting:document.querySelector('.wt-realtime').textContent.includes('等待 20 个样本')};
+    return {stale:stale,inactive:inactive,expired:expired,inactiveDetails:inactiveDetails,inactiveUtil:inactiveUtil,neutral:neutral,p95Waiting:document.querySelector('.wt-realtime').textContent.includes('等待 20 个样本')};
    }finally{DATA.now=originalNow;DATA.rates=originalRates;await window.refresh();}
   });
-  assert.deepEqual(aging,{stale:20,inactive:true,expired:true,p95Waiting:true});
+  assert.deepEqual(aging,{stale:20,inactive:true,expired:true,inactiveDetails:['—','—'],inactiveUtil:['—','—'],neutral:true,p95Waiting:true});
 
   fs.mkdirSync(path.join(base,'test-cache'),{recursive:true});fs.writeFileSync(path.join(base,'test-cache/ui-stress.json'),JSON.stringify(stress,null,2));
   await page.evaluate(async()=>{metrics.delay=150;await Promise.all(Array.from({length:20},()=>window.refresh()));metrics.delay=0;});
   assert.equal(await page.evaluate(()=>metrics.maxActive),1);
+  const lastCard=await page.locator('.wt-card').first().innerText();
   await page.evaluate(async()=>{metrics.fail=true;await window.refresh();metrics.fail=false;});
   assert.match(await page.locator('.wt-status').innerText(),/读取失败/);
-  assert.equal(await page.locator('.wt-card').count(),4);await page.evaluate(()=>window.refresh());
+  assert.equal(await page.locator('.wt-live-pill').innerText(),'等待采样');
+  assert.equal(await page.locator('.wt-live-active').count(),0);
+  assert.deepEqual((await page.locator('.wt-details strong').allTextContents()).slice(0,2),['—','—']);
+  assert.deepEqual(await page.locator('.wt-util-title strong').allTextContents(),['—','—']);
+  assert.equal(await page.locator('.wt-card').first().innerText(),lastCard);
+  assert.equal(await page.locator('.wt-realtime svg').count(),1);
+  assert.equal(await page.locator('.wt-card').count(),4);
+  // Recovery must repaint even when the response repeats the last sample.
+  await page.evaluate(()=>window.refresh());
+  assert.equal(await page.locator('.wt-live-pill').innerText(),'LIVE');
+  assert.equal(await page.locator('.wt-live-active').count(),1);
+  assert.notEqual(await page.locator('.wt-details strong').first().innerText(),'—');
+  const slowRead=await page.evaluate(async()=>{
+   const timer=window.setTimeout;window.setTimeout=(fn,ms,...args)=>timer(fn,ms===12000?10:ms,...args);
+   metrics.delay=200;
+   try{
+    const pending=window.refresh();
+    await new Promise(resolve=>timer(resolve,50));
+    const waiting=document.querySelector('.wt-live-pill').textContent;
+    const online=document.querySelector('.wt-status').classList.contains('wt-online');
+    const speed=document.querySelector('.wt-details strong').textContent;
+    await pending;
+    return {waiting:waiting,online:online,speed:speed,recovered:document.querySelector('.wt-live-pill').textContent};
+   }finally{metrics.delay=0;window.setTimeout=timer;}
+  });
+  assert.deepEqual(slowRead,{waiting:'等待采样',online:false,speed:'—',recovered:'LIVE'});
+  const measuredZero=await page.evaluate(async()=>{
+   const original=Object.assign({},DATA.live),now=DATA.now;
+   try{
+    DATA.live.rx_rate=0;DATA.live.tx_rate=0;DATA.live.timestamp+=1;DATA.now=DATA.live.timestamp;await window.refresh();
+    return {badge:document.querySelector('.wt-live-pill').textContent,rates:Array.from(document.querySelectorAll('.wt-details strong')).slice(0,2).map(n=>n.textContent),util:Array.from(document.querySelectorAll('.wt-util-title strong')).map(n=>n.textContent)};
+   }finally{DATA.live=original;DATA.now=now;await window.refresh();}
+  });
+  assert.deepEqual(measuredZero,{badge:'LIVE',rates:['0 B/s','0 B/s'],util:['0.0%','0.0%']});
   const hidden=await page.evaluate(async()=>{
    Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));var before=metrics.calls;await window.refresh();var paused=metrics.slots.size===0 && metrics.calls===before;
    Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));await new Promise(r=>setTimeout(r,30));return [paused,metrics.slots.size];

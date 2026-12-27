@@ -185,7 +185,7 @@ return view.extend({
    ]));
    }
    var rates=core.recentRates(latest).map(function(r){var d=new Date(r.timestamp*1000);return {timestamp:r.timestamp,date:d.toLocaleTimeString(),label:d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),rx:r.rx,tx:r.tx,recorded:true};});
-   replaceStable(real,E('div',{'class':'wt-panel-head'},[E('div',{},[E('h3',{},tr('速率脉搏')),E('p',{'class':'wt-muted'},tr('最近 15 分钟 · 5 秒平均速率 · 重启后重新积累'))]),E('span',{'class':'wt-live-pill'},active?'LIVE':tr('等待采样'))]),E('div',{'class':'wt-chart-body'},rates.length>1?areaChart(rates,{speed:true,unit:unit}):E('p',{'class':'wt-empty'},tr('正在积累速率记录…'))),
+   replaceStable(real,E('div',{'class':'wt-panel-head'},[E('div',{},[E('h3',{},tr('速率脉搏')),E('p',{'class':'wt-muted'},tr('最近 15 分钟 · 5 秒平均速率 · 重启后重新积累'))]),E('span',{'class':'wt-live-pill'+(active?' wt-live-active':'')},active?'LIVE':tr('等待采样'))]),E('div',{'class':'wt-chart-body'},rates.length>1?areaChart(rates,{speed:true,unit:unit}):E('p',{'class':'wt-empty'},tr('正在积累速率记录…'))),
     E('div',{'class':'wt-speed-stats'},[metric(tr('近 7 天下载峰值'),a.hourSamples?core.speed(a.peakRx,unit):tr('等待采集'),tr('采样间隔平均值')),metric(tr('近 7 天上传峰值'),a.hourSamples?core.speed(a.peakTx,unit):tr('等待采集'),tr('采样间隔平均值')),metric(tr('15 分钟 P95 合计速率'),a.p95===null?tr('等待 20 个样本'):core.speed(a.p95,unit),tr('采样分位数，不是运营商计费 95 峰值'))]));
    if(slow){
    var largest=Math.max.apply(null,[1].concat(a.bins.map(function(r){return r.rx+r.tx;})));
@@ -206,7 +206,7 @@ return view.extend({
    replaceStable(ranking,E('div',{'class':'wt-panel-head'},[E('h3',{},tr('高用量日 TOP 5')),E('span',{'class':'wt-badge'},tr('近 30 天'))]),ranked);
    }
    var utilization=E('div',{'class':'wt-utilization'});
-   [['download_mbps',tr('下载'),live.rx_rate],['upload_mbps',tr('上传'),live.tx_rate]].forEach(function(x){var cap=Number(uci.get('wan_traffic','main',x[0]))||0;var percent=cap && active?(x[2]||0)*8/1000000/cap*100:0;utilization.appendChild(E('div',{},[E('div',{'class':'wt-util-title'},[E('span',{},x[1]+tr('带宽利用率')),E('strong',{},cap?percent.toFixed(1)+'%':tr('未配置带宽'))]),E('div',{'class':'wt-progress'},E('i',{'style':'width:'+Math.min(100,percent)+'%'}))]));});
+   [['download_mbps',tr('下载'),live.rx_rate],['upload_mbps',tr('上传'),live.tx_rate]].forEach(function(x){var cap=Number(uci.get('wan_traffic','main',x[0]))||0;var percent=cap && active?(x[2]||0)*8/1000000/cap*100:null;utilization.appendChild(E('div',{},[E('div',{'class':'wt-util-title'},[E('span',{},x[1]+tr('带宽利用率')),E('strong',{'class':cap?'wt-configured-util':''},cap?(percent===null?'—':percent.toFixed(1)+'%'):tr('未配置带宽'))]),E('div',{'class':'wt-progress'},E('i',{'style':'width:'+Math.min(100,percent||0)+'%'}))]));});
    replaceStable(health,E('div',{'class':'wt-panel-head'},[E('h3',{},tr('接口观察')),E('span',{'class':'wt-badge'},live.device||tr('未连接'))]),E('div',{'class':'wt-health-body'},[utilization,E('div',{'class':'wt-health-grid'},[metric(tr('今日报文'),(a.packets||0).toLocaleString(),tr('发送与接收合计')),metric(tr('今日错误'),String(a.errors),tr('网口驱动计数')),metric(tr('今日丢弃'),String(a.drops),tr('并非端到端丢包率')),metric(tr('近 7 天采样时长'),(a.coverage/3600).toFixed(1)+' h',tr('小时统计从升级后开始'))])]));
   }
   function pollTick(){if(!root.isConnected){dispose();return Promise.resolve();}return update(false);}
@@ -215,11 +215,21 @@ return view.extend({
   function onPageHide(event){if(event.persisted)poll.remove(pollTick);else dispose();}
   function onPageShow(event){if(event.persisted && !disposed){startPolling();update(false);}}
   function dispose(){if(disposed)return;disposed=true;poll.remove(pollTick);clearTimeout(pendingTimer);clearTimeout(mountTimer);if(observer)observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);window.removeEventListener('pagehide',onPageHide);window.removeEventListener('pageshow',onPageShow);if(root.getAnimations)root.getAnimations({subtree:true}).forEach(function(a){a.cancel();});}
+  function markLiveUnavailable(){
+   status.classList.remove('wt-online');
+   var pill=real.querySelector('.wt-live-pill');
+   if(pill){pill.textContent=tr('等待采样');pill.classList.remove('wt-live-active');}
+   Array.from(details.querySelectorAll('.wt-live-rate')).forEach(function(n){n.textContent='—';});
+   Array.from(health.querySelectorAll('.wt-configured-util')).forEach(function(n){n.textContent='—';});
+   Array.from(health.querySelectorAll('.wt-utilization .wt-progress i')).forEach(function(n){n.style.width='0%';});
+   // The next successful response must repaint even if it repeats the same sample.
+   lastRendered='';
+  }
   function update(forceFull){
    if(disposed || busy || document.hidden)return Promise.resolve();
    busy=true;refreshButton.disabled=true;refreshButton.textContent=tr('刷新中');root.classList.add('wt-refreshing');
    var full=forceFull===true || !latest || Date.now()-lastFull>=60000;
-   pendingTimer=setTimeout(function(){if(!disposed){status.textContent=tr('请求较慢，等待响应 · 已保留上次数据');root.classList.remove('wt-refreshing');refreshButton.textContent=tr('等待响应');}},12000);
+   pendingTimer=setTimeout(function(){if(!disposed){status.textContent=tr('请求较慢，等待响应 · 已保留上次数据');markLiveUnavailable();root.classList.remove('wt-refreshing');refreshButton.textContent=tr('等待响应');}},12000);
    return fs.exec('/usr/libexec/wan-traffic-api',[full?'status':'live']).then(function(r){
    if(disposed)return;
    if(r.code!==0)throw new Error(r.stderr||tr('读取失败'));var incoming=JSON.parse(r.stdout);
@@ -242,9 +252,9 @@ return view.extend({
    lastRendered=signature;root.dataset.motion=uci.get('wan_traffic','main','motion')||'soft';
    replaceStable(cards,card(tr('今日流量'),sums.today,'Today',latest.date,core.series(latest.days,latest.date,7)),card(tr('近 7 天流量'),sums.week,'7 days',tr('包含今天 · ')+core.shift(latest.date,-6)+tr(' 起'),core.series(latest.days,latest.date,7)),card(tr('近 30 天流量'),sums.month,'30 days',tr('包含今天 · ')+core.shift(latest.date,-29)+tr(' 起'),core.series(latest.days,latest.date,30)),card(tr('累计总流量'),sums.total,'All time',tr('从安装并启动统计开始累计'),core.series(latest.days,latest.date,90)));
    var unit=uci.get('wan_traffic','main','speed_unit')||'bytes';
-   replaceStable(details,E('div',{},[E('small',{},tr('↓ 实时下载')),E('strong',{},core.speed(active?live.rx_rate:0,unit))]),E('div',{},[E('small',{},tr('↑ 实时上传')),E('strong',{},core.speed(active?live.tx_rate:0,unit))]),E('div',{},[E('small',{},tr('本月账期 · ')+sums.start+tr(' 起')),E('strong',{},core.bytes(sums.cycle.rx+sums.cycle.tx))]),E('div',{},[E('small',{},tr('统计口径')),E('strong',{},tr('单网口 · ')+(live.device||tr('待连接')))]));
+   replaceStable(details,E('div',{},[E('small',{},tr('↓ 实时下载')),E('strong',{'class':'wt-live-rate'},active?core.speed(live.rx_rate,unit):'—')]),E('div',{},[E('small',{},tr('↑ 实时上传')),E('strong',{'class':'wt-live-rate'},active?core.speed(live.tx_rate,unit):'—')]),E('div',{},[E('small',{},tr('本月账期 · ')+sums.start+tr(' 起')),E('strong',{},core.bytes(sums.cycle.rx+sums.cycle.tx))]),E('div',{},[E('small',{},tr('统计口径')),E('strong',{},tr('单网口 · ')+(live.device||tr('待连接')))]));
    if(full){paintChart();paintRecords();}paintInsights(sums,live,active,full);
-  }).catch(function(err){if(!disposed){status.textContent=tr('读取失败：')+err.message+tr(' · 等待重试');status.classList.remove('wt-online');}}).finally(function(){busy=false;clearTimeout(pendingTimer);pendingTimer=null;if(!disposed){root.classList.remove('wt-refreshing');refreshButton.disabled=false;refreshButton.textContent=tr('立即刷新');}});
+  }).catch(function(err){if(!disposed){status.textContent=tr('读取失败：')+err.message+tr(' · 等待重试');markLiveUnavailable();}}).finally(function(){busy=false;clearTimeout(pendingTimer);pendingTimer=null;if(!disposed){root.classList.remove('wt-refreshing');refreshButton.disabled=false;refreshButton.textContent=tr('立即刷新');}});
   }
   return m.render().then(function(formNode){
    var headerConfig=toggle;
