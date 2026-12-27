@@ -30,19 +30,37 @@ const data={date:'2026-10-10',time:'15:30:00',live:{device:'eth0',timestamp:Date
 for(let i=89;i>=0;i--){data.days.push({date:core.shift(data.date,-i),rx:Math.round((2+Math.sin(i*.6)*1.5+(i%6)*.7)*1073741824),tx:Math.round((.15+(i%4)*.12)*1073741824)});}
 for(let d=0;d<7;d++)for(let h=0;h<24;h++){if(d===0 && h>15)continue;data.hours.push({epoch:data.live.timestamp-d*86400-(23-h)*3600,hour:core.shift(data.date,-d)+'T'+String(h).padStart(2,'0'),rx:Math.round((.15+Math.sin(h*.25)**2*.5)*1073741824),tx:Math.round(.07*1073741824),seconds:3500,peak_rx:15800000,peak_tx:2100000,rx_packets:90000,tx_packets:55000,errors:0,drops:h%7===0?1:0});}
 for(let i=179;i>=0;i--)data.rates.push({timestamp:data.live.timestamp-i*5,rx:Math.round((2+Math.sin(i*.15)+Math.sin(i*.4)*.5)*4194304),tx:Math.round((1+Math.sin(i*.2)*.4)*524288)});
+data.now=data.live.timestamp;
 const analytics=core.analyze(data,1,100*1073741824,'both');
 assert.equal(analytics.forecastDays,7);assert(analytics.forecast>analytics.used);assert.equal(analytics.bins.length,24);assert(analytics.p95>0);
 assert.equal(core.analyze({date:'2026-10-10',days:[],live:{}},1,0,'both').forecast,null);
 assert.equal(core.analyze({date:'2026-01-01',days:[],live:{}},15,0,'both').end,'2026-01-15');
 assert.equal(core.volume({rx:50,tx:10},'download'),50);assert.equal(core.volume({rx:50,tx:10},'upload'),10);
 assert.equal(core.speed(125000,'bits'),'1.00 Mbps');
+// An old live timestamp cannot hold the rolling window open indefinitely.
+const sampleNow=1800000000;
+const windowData={date:'2026-10-10',time:'12:00:00',now:sampleNow,live:{timestamp:sampleNow-3600},days:[],hours:[],rates:Array.from({length:20},(_,i)=>({timestamp:sampleNow-3600-i*5,rx:100,tx:50}))};
+assert.equal(core.analyze(windowData,1,0,'both').p95,null);
+assert.equal(core.recentRates(windowData).length,0);
+windowData.rates=[{timestamp:sampleNow-901,rx:1000000,tx:0},{timestamp:sampleNow-900,rx:100,tx:50},...Array.from({length:19},(_,i)=>({timestamp:sampleNow-i*5,rx:100,tx:50})),{timestamp:sampleNow+1,rx:1000000,tx:0}];
+assert.equal(core.recentRates(windowData).length,20);
+assert.equal(core.analyze(windowData,1,0,'both').p95,150);
+windowData.now=sampleNow+1;
+assert.equal(core.recentRates(windowData).length,20); // lower-bound sample expires, future one enters.
+windowData.now=sampleNow+901;
+assert.equal(core.recentRates(windowData).length,1);
+assert.equal(core.analyze(windowData,1,0,'both').p95,null);
+assert.equal(core.responseTime({now:sampleNow}),sampleNow);
+assert(Math.abs(core.responseTime({})-Date.now()/1000)<1); // backwards-compatible response without now.
+if(process.argv.includes('--core-only')){console.log('PASS: core date, quota, rate-window and translation checks');process.exit(0);}
+
 const harness=`
 function E(tag,attrs,children){var el=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){var v=attrs[k];if(typeof v==='function')el.addEventListener(k,v);else if(k==='disabled')el.disabled=!!v;else el.setAttribute(k,v);});if(children!==undefined){(Array.isArray(children)?children:[children]).forEach(function(c){el.appendChild(typeof c==='string'?document.createTextNode(c):c);});}return el;}
 var config={device:'eth0',interface:'wan',reset_day:'1',save_interval:'60',allow_virtual:'0',quota_gib:'200',quota_mode:'both',download_mbps:'1000',upload_mbps:'100',speed_unit:'bytes'};
 var uci={load:function(){return Promise.resolve();},get:function(a,b,k){return config[k];}};
 config.web_enabled=new URLSearchParams(location.search).get('web')||'0';config.refresh_interval='5';config.motion='soft';config.language=new URLSearchParams(location.search).get('lang')||'zh-CN';
 var metrics={calls:0,active:0,maxActive:0,commands:[],slots:new Set(),interval:0,delay:0,fail:false};
-var fs={exec:function(path,args){metrics.calls++;metrics.active++;metrics.maxActive=Math.max(metrics.maxActive,metrics.active);metrics.commands.push(args[0]);return new Promise(function(resolve,reject){setTimeout(function(){metrics.active--;if(metrics.fail){reject(new Error('模拟请求失败'));return;}var result=path==='/usr/libexec/wan-traffic-web'?{enabled:true,address:'192.168.100.1',port:8810}:args[0]==='live'?{date:DATA.date,time:DATA.time,live:DATA.live,today:DATA.days.find(function(d){return d.date===DATA.date;}),current_hour:DATA.hours.slice(-1),rates:DATA.rates}:DATA;resolve({code:0,stdout:JSON.stringify(result)});},metrics.delay);});}};
+var fs={exec:function(path,args){metrics.calls++;metrics.active++;metrics.maxActive=Math.max(metrics.maxActive,metrics.active);metrics.commands.push(args[0]);return new Promise(function(resolve,reject){setTimeout(function(){metrics.active--;if(metrics.fail){reject(new Error('模拟请求失败'));return;}var result=path==='/usr/libexec/wan-traffic-web'?{enabled:true,address:'192.168.100.1',port:8810}:args[0]==='live'?{date:DATA.date,time:DATA.time,now:DATA.now,live:DATA.live,today:DATA.days.find(function(d){return d.date===DATA.date;}),current_hour:DATA.hours.slice(-1),rates:DATA.rates}:DATA;resolve({code:0,stdout:JSON.stringify(result)});},metrics.delay);});}};
 var poll={add:function(fn,n){window.refresh=fn;metrics.slots.add(fn);metrics.interval=n;},remove:function(fn){metrics.slots.delete(fn);}};
 window.forceRefresh=function(){document.querySelector('.wt-refresh-button').click();};
 var view={extend:function(x){return x;}};
@@ -96,13 +114,28 @@ fs.writeFileSync(path.join(base,'preview/index.html'),html);
   const heapBefore=(await cdp.send('Runtime.getHeapUsage')).usedSize;
   const stress=await page.evaluate(async()=>{
    var svg=document.querySelector('.wt-realtime svg'),card=document.querySelector('.wt-card'),nodes=document.querySelectorAll('*').length;
-   for(var i=0;i<250;i++){DATA.live.timestamp+=.001;DATA.live.rx_rate=1000000+i*100;DATA.days[DATA.days.length-1].rx+=4194304;DATA.rates.shift();DATA.rates.push({timestamp:DATA.live.timestamp,rx:DATA.live.rx_rate,tx:DATA.live.tx_rate});await window.refresh();}
+   for(var i=0;i<250;i++){DATA.live.timestamp+=.001;DATA.now=DATA.live.timestamp;DATA.live.rx_rate=1000000+i*100;DATA.days[DATA.days.length-1].rx+=4194304;DATA.rates.shift();DATA.rates.push({timestamp:DATA.live.timestamp,rx:DATA.live.rx_rate,tx:DATA.live.tx_rate});await window.refresh();}
    return {sameSvg:svg===document.querySelector('.wt-realtime svg'),sameCard:card===document.querySelector('.wt-card'),nodesBefore:nodes,nodesAfter:document.querySelectorAll('*').length,maxActive:metrics.maxActive,live:metrics.commands.filter(x=>x==='live').length};
   });
   assert.equal(stress.sameSvg,true);assert.equal(stress.sameCard,true);assert.equal(stress.nodesAfter,stress.nodesBefore);assert.equal(stress.maxActive,1);assert(stress.live>=250);
   await page.waitForTimeout(400);await cdp.send('HeapProfiler.collectGarbage');
   stress.heapBefore=heapBefore;stress.heapAfter=(await cdp.send('Runtime.getHeapUsage')).usedSize;
   assert(stress.heapAfter-heapBefore<2*1024*1024,JSON.stringify(stress));
+  const aging=await page.evaluate(async()=>{
+   var originalNow=DATA.now,originalRates=DATA.rates.slice();
+   try{
+    var last=DATA.live.timestamp;
+    DATA.rates=[...Array.from({length:20},(_,i)=>({timestamp:last-95+i*5,rx:100,tx:50})),{timestamp:last+1200,rx:999999,tx:0}];
+    DATA.now=last+30;await window.refresh();
+    var stale=document.querySelector('.wt-realtime svg').querySelectorAll('rect').length;
+    var inactive=!document.querySelector('.wt-status').classList.contains('wt-online');
+    DATA.now=last+901;await window.refresh();
+    var expired=!document.querySelector('.wt-realtime svg');
+    return {stale:stale,inactive:inactive,expired:expired,p95Waiting:document.querySelector('.wt-realtime').textContent.includes('等待 20 个样本')};
+   }finally{DATA.now=originalNow;DATA.rates=originalRates;await window.refresh();}
+  });
+  assert.deepEqual(aging,{stale:20,inactive:true,expired:true,p95Waiting:true});
+
   fs.mkdirSync(path.join(base,'test-cache'),{recursive:true});fs.writeFileSync(path.join(base,'test-cache/ui-stress.json'),JSON.stringify(stress,null,2));
   await page.evaluate(async()=>{metrics.delay=150;await Promise.all(Array.from({length:20},()=>window.refresh()));metrics.delay=0;});
   assert.equal(await page.evaluate(()=>metrics.maxActive),1);

@@ -19,13 +19,23 @@ function sum(rows, start, end) {
 }
 function volume(row, mode) { return mode==='download'?row.rx:mode==='upload'?row.tx:row.rx+row.tx; }
 function diffDays(a,b) {return (Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000;}
+// Use the router's response clock, not the timestamp of the last sample.
+function responseTime(data) {
+ return Number.isFinite(data.now) && data.now>0 ? data.now : Date.now()/1000;
+}
+function recentRates(data) {
+ var now=responseTime(data);
+ return (data.rates||[]).filter(function(r){return r.timestamp>=now-900 && r.timestamp<=now;});
+}
 return baseclass.extend({
+ responseTime: responseTime,
+ recentRates: recentRates,
  shift: shift,
  cycle: cycle,
  volume: volume,
  speed: function(n, unit) {return unit==='bits'?(n*8/1000000).toFixed(2)+' Mbps':this.bytes(n)+'/s';},
  analyze: function(data, day, quota, mode) {
-  var today=data.date, rows=data.days, hours=data.hours||[], rates=data.rates||[], start=cycle(today,day);
+  var today=data.date, rows=data.days, hours=data.hours||[], start=cycle(today,day);
   var p=start.split('-').map(Number), end=new Date(Date.UTC(p[0],p[1],p[2])).toISOString().slice(0,10);
   var totals=sum(rows,start,today), daily=rows.filter(function(r){return r.date<today && r.date>=shift(today,-7);});
   var weekdays=Array.from({length:7},function(){return {rx:0,tx:0,count:0};});
@@ -49,8 +59,7 @@ return baseclass.extend({
   var time=(data.time||'00:00:00').split(':').map(Number), fraction=(time[0]*3600+time[1]*60+time[2])/86400;
   var remaining=Math.max(0,diffDays(today,end)-fraction), used=volume(totals,mode), average=daily.length?daily.reduce(function(a,r){return a+volume(r,mode);},0)/daily.length:0;
   var forecast=daily.length>=3?used+average*remaining:null;
-  var now=data.live.timestamp||Date.now()/1000;
-  var speeds=rates.filter(function(r){return r.timestamp>=now-900 && r.timestamp<=now;}).map(function(r){return r.rx+r.tx;}).sort(function(a,b){return a-b;});
+  var speeds=recentRates(data).map(function(r){return r.rx+r.tx;}).sort(function(a,b){return a-b;});
   var p95=speeds.length>=20?speeds[Math.max(0,Math.ceil(speeds.length*.95)-1)]:null;
   return {end:end,remaining:remaining,used:used,quota:quota,forecast:forecast,forecastDays:daily.length,average:average,
    change:change,top:top,weekdays:weekdays,bins:bins,peakRx:peakRx,peakTx:peakTx,packets:packets,errors:errors,drops:drops,coverage:coverage,p95:p95,hourSamples:hourSamples,

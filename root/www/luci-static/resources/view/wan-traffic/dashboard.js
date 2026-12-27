@@ -184,7 +184,7 @@ return view.extend({
     E('div',{'class':'wt-mix-labels'},[metric(tr('↓ 下载'),core.bytes(week.rx),share.toFixed(1)+'%'),metric(tr('↑ 上传'),core.bytes(week.tx),a.uploadShare.toFixed(1)+'%')])
    ]));
    }
-   var rates=(latest.rates||[]).filter(function(r){return r.timestamp>=(live.timestamp||Date.now()/1000)-900;}).map(function(r){var d=new Date(r.timestamp*1000);return {timestamp:r.timestamp,date:d.toLocaleTimeString(),label:d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),rx:r.rx,tx:r.tx,recorded:true};});
+   var rates=core.recentRates(latest).map(function(r){var d=new Date(r.timestamp*1000);return {timestamp:r.timestamp,date:d.toLocaleTimeString(),label:d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),rx:r.rx,tx:r.tx,recorded:true};});
    replaceStable(real,E('div',{'class':'wt-panel-head'},[E('div',{},[E('h3',{},tr('速率脉搏')),E('p',{'class':'wt-muted'},tr('最近 15 分钟 · 5 秒平均速率 · 重启后重新积累'))]),E('span',{'class':'wt-live-pill'},active?'LIVE':tr('等待采样'))]),E('div',{'class':'wt-chart-body'},rates.length>1?areaChart(rates,{speed:true,unit:unit}):E('p',{'class':'wt-empty'},tr('正在积累速率记录…'))),
     E('div',{'class':'wt-speed-stats'},[metric(tr('近 7 天下载峰值'),a.hourSamples?core.speed(a.peakRx,unit):tr('等待采集'),tr('采样间隔平均值')),metric(tr('近 7 天上传峰值'),a.hourSamples?core.speed(a.peakTx,unit):tr('等待采集'),tr('采样间隔平均值')),metric(tr('15 分钟 P95 合计速率'),a.p95===null?tr('等待 20 个样本'):core.speed(a.p95,unit),tr('采样分位数，不是运营商计费 95 峰值'))]));
    if(slow){
@@ -228,13 +228,16 @@ return view.extend({
     if(incoming.today){var found=false;latest.days=latest.days.map(function(row){if(row.date===incoming.today.date){found=true;return incoming.today;}return row;});if(!found)latest.days.push(incoming.today);}
     (incoming.current_hour||[]).forEach(function(hour){var found=false;latest.hours=(latest.hours||[]).map(function(row){if(row.epoch===hour.epoch){found=true;return hour;}return row;});if(!found)latest.hours.push(hour);});
    }
+   latest.now=core.responseTime(incoming);
    var live=latest.live, reset=Number(uci.get('wan_traffic','main','reset_day'))||1;
    var sums=core.summarize(latest.days,latest.date,reset);
-   var active=live.timestamp && Math.abs(Date.now()/1000-live.timestamp)<30;
+   var active=!!(live.timestamp && !live.blocked && latest.now-live.timestamp>=0 && latest.now-live.timestamp<30);
    status.textContent=live.blocked?tr('已阻止虚拟接口 · ')+live.device:(active?tr('● 正在统计 · '):tr('○ 等待接口 / 时间同步 · '))+(live.device||tr('未连接'));
    status.classList.toggle('wt-online',!!active);
    refreshMeta.textContent=tr('更新于 ')+latest.time+tr(' · 后台 5 秒采样')+(refreshSeconds?'':tr(' · 自动刷新已暂停'));
-   var signature=[live.timestamp,live.blocked,active,latest.date,window.innerWidth,uci.get('wan_traffic','main','speed_unit'),reset,uci.get('wan_traffic','main','motion'),uci.get('wan_traffic','main','download_mbps'),uci.get('wan_traffic','main','upload_mbps')].join('|');
+   var recent=core.recentRates(latest);
+   // A stalled collector must still age its rolling rate window on live reads.
+   var signature=[live.timestamp,live.blocked,active,recent.length,recent.length&&recent[0].timestamp,recent.length&&recent[recent.length-1].timestamp,latest.date,window.innerWidth,uci.get('wan_traffic','main','speed_unit'),reset,uci.get('wan_traffic','main','motion'),uci.get('wan_traffic','main','download_mbps'),uci.get('wan_traffic','main','upload_mbps')].join('|');
    if(!full && signature===lastRendered)return;
    lastRendered=signature;root.dataset.motion=uci.get('wan_traffic','main','motion')||'soft';
    replaceStable(cards,card(tr('今日流量'),sums.today,'Today',latest.date,core.series(latest.days,latest.date,7)),card(tr('近 7 天流量'),sums.week,'7 days',tr('包含今天 · ')+core.shift(latest.date,-6)+tr(' 起'),core.series(latest.days,latest.date,7)),card(tr('近 30 天流量'),sums.month,'30 days',tr('包含今天 · ')+core.shift(latest.date,-29)+tr(' 起'),core.series(latest.days,latest.date,30)),card(tr('累计总流量'),sums.total,'All time',tr('从安装并启动统计开始累计'),core.series(latest.days,latest.date,90)));

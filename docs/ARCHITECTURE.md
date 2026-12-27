@@ -20,7 +20,7 @@ Daily history is retained indefinitely and grows with recorded days. Hour histor
 
 ## Dashboard
 
-Native LuCI `view`, `form`, `uci`, `fs`, and `poll` modules. The interface language follows LuCI/browser or an explicit override. Translation dictionaries are local. SVG is generated from real samples; gaps over 15 seconds break the live curve. No third-party scripts or telemetry.
+Native LuCI `view`, `form`, `uci`, `fs`, and `poll` modules. The interface language follows LuCI/browser or an explicit override. Translation dictionaries are local. SVG is generated from real samples; gaps over 15 seconds break the live curve. The 15-minute chart and P95 use the same window anchored to the router response time (the browser clock is a fallback for older responses), so old samples expire even if sampling stops. No third-party scripts or telemetry.
 
 The layout renders before the statistics request. One request can be active at a time, old data survives errors, and a slow-response label appears after 12 seconds; transport timeout is LuCI's responsibility. This avoids starting new requests while an old RPC remains active. The live endpoint supplies today/current-hour/rates, while full history is synced every minute or on manual full refresh. Hidden tabs pause polling; navigation cleans up listeners, observer, timers and animations.
 
